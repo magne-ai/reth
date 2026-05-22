@@ -1,0 +1,198 @@
+services:
+  # PostgreSQL Database
+  blockscout-postgres:
+    image: library/postgres:alpine
+    container_name: blockscout-postgres
+    environment:
+      POSTGRES_DB: blockscout
+      POSTGRES_USER: blockscout
+      POSTGRES_PASSWORD: blockscout_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    command: >
+      postgres
+      -c max_connections=1000
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blockscout -d blockscout"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1g"
+        max-file: "10"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.1'
+          memory: 1G
+
+  # Smart Contract Verifier Service
+  blockscout-verif:
+    image: ghcr.io/blockscout/smart-contract-verifier:latest
+    container_name: blockscout-verif
+    environment:
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__ADDR: "0.0.0.0:8050"
+    ports:
+      - "8050:8050"
+    depends_on:
+      blockscout-postgres:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1g"
+        max-file: "10"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.01'
+          memory: 10M
+
+  # Blockscout Backend Service (Optimism)
+  blockscout:
+    image: ghcr.io/blockscout/blockscout:9.0.2
+    container_name: blockscout
+    environment:
+      # Database Configuration
+      DATABASE_URL: "postgresql://blockscout:blockscout_password@blockscout-postgres:5432/blockscout"
+
+      # Optimism RPC Configuration (replace with your actual RPC URLs)
+      ETHEREUM_JSONRPC_HTTP_URL: "https://l2-rpc.testnet.magicalhash.com"
+      ETHEREUM_JSONRPC_TRACE_URL: "https://l2-rpc.testnet.magicalhash.com"
+      ETHEREUM_JSONRPC_VARIANT: "geth"
+      INDEXER_OPTIMISM_L1_RPC: "https://l1-rpc.testnet.magicalhash.com"
+
+      # Optimism Indexer Configuration (update with your deployment data)
+      INDEXER_OPTIMISM_L1_PORTAL_CONTRACT: "0x0000000000000000000000000000000000000000"
+      INDEXER_OPTIMISM_L1_OUTPUT_ORACLE_CONTRACT: "0x0000000000000000000000000000000000000000"
+      INDEXER_OPTIMISM_L1_DEPOSITS_START_BLOCK: "0"
+      INDEXER_OPTIMISM_L1_WITHDRAWALS_START_BLOCK: "0"
+      INDEXER_OPTIMISM_L1_BATCH_START_BLOCK: "0"
+      INDEXER_OPTIMISM_L1_OUTPUT_ROOTS_START_BLOCK: "0"
+      INDEXER_OPTIMISM_L1_BATCH_INBOX: "0xff00000000000000000000000000000000042069"
+      INDEXER_OPTIMISM_L1_BATCH_SUBMITTER: "0x776463f498A63a42Ac1AFc7c64a4e5A9ccBB4d32"
+      INDEXER_OPTIMISM_L1_BATCH_BLOCKSCOUT_BLOBS_API_URL: "http://blockscout-verif:8050/blobs"
+      INDEXER_OPTIMISM_L1_BATCH_BLOCKS_CHUNK_SIZE: "4"
+      INDEXER_OPTIMISM_L1_DEPOSITS_BATCH_SIZE: "500"
+      INDEXER_OPTIMISM_L2_BATCH_GENESIS_BLOCK_NUMBER: "0"
+      INDEXER_OPTIMISM_L2_WITHDRAWALS_START_BLOCK: "1"
+      INDEXER_OPTIMISM_L2_MESSAGE_PASSER_CONTRACT: "0xC0D3C0d3C0d3c0d3C0d3C0D3c0D3c0d3c0D30016"
+
+      # Smart Contract Verifier Configuration
+      MICROSERVICE_SC_VERIFIER_ENABLED: "true"
+      MICROSERVICE_SC_VERIFIER_URL: "http://blockscout-verif:8050"
+      MICROSERVICE_SC_VERIFIER_TYPE: "sc_verifier"
+
+      # Network Configuration
+      CHAIN_TYPE: "optimism"
+      COIN: "MHA"
+      NETWORK: "mHash"
+      SUBNETWORK: "mHash L2"
+
+      # Application Configuration
+      PORT: "4000"
+      ECTO_USE_SSL: "false"
+      INDEXER_DISABLE_PENDING_TRANSACTIONS_FETCHER: "true"
+      API_V2_ENABLED: "true"
+      SECRET_KEY_BASE: "56NtB48ear7+wMSf0IQuWDAAazhpb31qyc7GiyspBP2vh7t5zlCsF5QDv76chXeN"
+
+      # Additional Configuration
+      DISABLE_WEBAPP: "true"
+      PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ports:
+      - "4000:4000"
+    depends_on:
+      blockscout-postgres:
+        condition: service_healthy
+      blockscout-verif:
+        condition: service_started
+    command: >
+      /bin/sh -c 'bin/blockscout eval "Elixir.Explorer.ReleaseTasks.create_and_migrate()" && bin/blockscout start'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1g"
+        max-file: "10"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.1'
+          memory: 1G
+
+  # Blockscout Frontend Service
+  blockscout-frontend:
+    image: ghcr.io/magne-ai/blockscout-frontend:v2.3.3-mha-2
+    container_name: blockscout-frontend
+    environment:
+      # Host Configuration
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+
+      # API Configuration
+      NEXT_PUBLIC_API_PROTOCOL: "http"
+      NEXT_PUBLIC_API_WEBSOCKET_PROTOCOL: "wss"
+      NEXT_PUBLIC_API_HOST: "blockscout:4000"
+
+      # Network Configuration
+      NEXT_PUBLIC_NETWORK_NAME: "M Hash L2"
+      NEXT_PUBLIC_NETWORK_ID: "20250827"  # Replace with your Optimism chain ID
+      NEXT_PUBLIC_NETWORK_CURRENCY_NAME: "MHA"
+      NEXT_PUBLIC_NETWORK_CURRENCY_SYMBOL: "MHA"
+      NEXT_PUBLIC_NETWORK_RPC_URL: "https://l2-rpc.testnet.magicalhash.com"  # Replace with your L2 RPC URL
+
+      # Application Configuration
+      NEXT_PUBLIC_AD_BANNER_PROVIDER: "none"
+      NEXT_PUBLIC_AD_TEXT_PROVIDER: "none"
+      NEXT_PUBLIC_IS_TESTNET: "true"
+      NEXT_PUBLIC_GAS_TRACKER_ENABLED: "true"
+      NEXT_PUBLIC_HAS_BEACON_CHAIN: "true"
+      NEXT_PUBLIC_NETWORK_VERIFICATION_TYPE: "validation"
+      NEXT_PUBLIC_NETWORK_ICON: "https://static.magicalhash.com/l2/logo_s.png"
+      NEXT_PUBLIC_NETWORK_LOGO: "https://static.magicalhash.com/l2/logo.png"
+      NEXT_PUBLIC_OG_IMAGE_URL: "https://static.magicalhash.com/l2/og_image.png"
+
+      # App Configuration
+      NEXT_PUBLIC_APP_PROTOCOL: "https"
+      NEXT_PUBLIC_APP_HOST: "l2-explorer.testnet.magicalhash.com"
+      NEXT_PUBLIC_APP_PORT: "443"
+      NEXT_PUBLIC_USE_NEXT_JS_PROXY: "true"
+      NEXT_PUBLIC_COLOR_THEME_DEFAULT: "dark"
+    ports:
+      - "3000:3000"
+    depends_on:
+      blockscout:
+        condition: service_started
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1g"
+        max-file: "10"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.1'
+          memory: 1G
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  default:
+    name: blockscout-network
