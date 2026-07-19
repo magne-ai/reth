@@ -15,7 +15,7 @@ services:
       --datadir /data
       --dev
       --dev.block-time 2s
-      --chain /etc/genesis-mhash-testnet.json
+      --chain /etc/genesis-testnet-l2.json
       --http
       --http.addr 0.0.0.0
       --http.port 8545
